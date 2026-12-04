@@ -134,4 +134,9 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.45; }
 
 /* login */
 .login { max-width: 340px; margin: 14vh auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 28px; }
+.senha { position: relative; }
+.senha input { padding-right: 42px; }
+.olho { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: flex; padding: 6px; border: 0; background: none; color: var(--muted); border-radius: var(--radius); cursor: pointer; }
+.olho:hover { color: var(--text); }
+.olho:focus-visible { outline: 2px solid var(--accent); }
 .login img { width: 40px; height: 40px; object-fit: contain; display: block; margin-bottom: 14px; }

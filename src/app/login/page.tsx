@@ -5,6 +5,7 @@ export default function Login() {
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState("");
   const [enviando, setEnviando] = useState(false);
+  const [visivel, setVisivel] = useState(false);
 
   async function entrar(e: React.FormEvent) {
     e.preventDefault();
@@ -22,7 +23,16 @@ export default function Login() {
       <p className="sub">Acesso interno.</p>
       <div className="campo">
         <label htmlFor="s">Senha</label>
-        <input id="s" type="password" autoFocus value={senha} onChange={(e) => setSenha(e.target.value)} />
+        <div className="senha">
+          <input id="s" type={visivel ? "text" : "password"} autoFocus autoComplete="current-password" autoCapitalize="none" spellCheck={false} value={senha} onChange={(e) => setSenha(e.target.value)} />
+          <button type="button" className="olho" onClick={() => setVisivel(!visivel)} aria-label={visivel ? "Ocultar senha" : "Mostrar senha"} title={visivel ? "Ocultar senha" : "Mostrar senha"}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+              <circle cx="12" cy="12" r="3" />
+              {visivel && <path d="M4 4l16 16" />}
+            </svg>
+          </button>
+        </div>
       </div>
       {erro && <p className="erro">{erro}</p>}
       <button className="btn prim cheio" disabled={!senha || enviando}>{enviando ? "Entrando" : "Entrar"}</button>
