@@ -18,9 +18,9 @@ export default function Login() {
 
   return (
     <form className="login" onSubmit={entrar}>
-      <img src="/brand/logo_small.png" alt="" />
+      <img src="/icon.png" alt="" className="selo" />
       <h1>Propostas FASTBUILD</h1>
-      <p className="sub">Acesso interno.</p>
+      <p className="sub">Entre com a senha da equipe.</p>
       <div className="campo">
         <label htmlFor="s">Senha</label>
         <div className="senha">

@@ -28,10 +28,13 @@ export default function Previa({ html }: { html: string }) {
       <iframe
         title="Pré-visualização da proposta"
         srcDoc={doc}
-        style={{ width: LARGURA, height: altura, transform: `scale(${k})` }}
+        style={{ width: LARGURA, height: altura, transform: `scale(${k})`, colorScheme: "light" }}
         onLoad={(e) => {
           const d = e.currentTarget.contentDocument;
-          if (d) setAltura(d.documentElement.scrollHeight + 8);
+          if (!d) return;
+          d.documentElement.style.background = "transparent";
+          d.body.style.background = "transparent";
+          setAltura(d.documentElement.scrollHeight + 8);
         }}
       />
     </div>

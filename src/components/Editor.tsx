@@ -1,63 +1,69 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { calcular } from "@/lib/calc/calculo.js";
-import { renderProposta } from "@/lib/proposta-html";
-import { fontCssUrl } from "@/lib/fontes";
-import { formDaExtracao, formParaCfg, formVazio, num, somaAreas, type Form } from "@/lib/form";
-import { imagensPreview, useSettings } from "@/lib/cliente/settings-client";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { formDaExtracao, formVazio, num, somaAreas, type Form } from "@/lib/form";
+import { useSettings } from "@/lib/cliente/settings-client";
 import { prepararEntrada } from "@/lib/cliente/arquivos";
+import { api } from "@/lib/cliente/propostas-api";
+import { baixarPdf, resumoDe, useCalculo } from "@/lib/cliente/proposta-calc";
+import { brl, m2, quando } from "@/lib/propostas";
+import Icone from "./Icone";
 import Previa from "./Previa";
 
 const RASCUNHO = "fb_rascunho";
 const ULTIMO_M2 = "fb_ultimo_m2";
-const brl = (v: number) => (isFinite(v) ? "R$ " + v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "a preencher");
-const m2 = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " m²";
 
-type Etapa = "envio" | "lendo" | "form";
+type Etapa = "envio" | "lendo" | "form" | "carregando";
 
-export default function NovaProposta() {
+export default function Editor({ id: idInicial }: { id?: string }) {
   const { settings: S } = useSettings();
-  const [etapa, setEtapa] = useState<Etapa>("envio");
+  const [id, setId] = useState(idInicial);
+  const [etapa, setEtapa] = useState<Etapa>(idInicial ? "carregando" : "envio");
   const [form, setForm] = useState<Form | null>(null);
   const [arquivos, setArquivos] = useState<string[]>([]);
   const [status, setStatus] = useState("");
   const [erro, setErro] = useState("");
   const [baixando, setBaixando] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [salvo, setSalvo] = useState<{ json: string; em: string } | null>(null);
   const [sobre, setSobre] = useState(false);
   const [ultimoM2, setUltimoM2] = useState("");
   const [verPrevia, setVerPrevia] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  // Retoma o rascunho salvo neste navegador.
+  // Proposta existente vem do histórico; uma nova retoma o rascunho deste navegador.
   useEffect(() => {
     if (!S) return;
+    setUltimoM2(localStorage.getItem(ULTIMO_M2) || "");
+    if (idInicial) {
+      api.obter(idInicial)
+        .then((p) => { const f = { ...formVazio(S), ...p.form }; setForm(f); setArquivos(p.arquivos); setSalvo({ json: JSON.stringify(f), em: p.atualizadaEm }); setEtapa("form"); })
+        .catch((e) => { setErro(e.message); setEtapa("form"); });
+      return;
+    }
     try {
       const r = JSON.parse(localStorage.getItem(RASCUNHO) || "null");
       if (r?.form) { setForm({ ...formVazio(S), ...r.form }); setArquivos(r.arquivos || []); setEtapa("form"); }
-      setUltimoM2(localStorage.getItem(ULTIMO_M2) || "");
     } catch {}
-  }, [S]);
+  }, [S, idInicial]);
 
   useEffect(() => {
-    if (form && etapa === "form") {
+    if (!id && form && etapa === "form") {
       try { localStorage.setItem(RASCUNHO, JSON.stringify({ form, arquivos })); } catch {}
     }
-  }, [form, arquivos, etapa]);
+  }, [id, form, arquivos, etapa]);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
+  const { cfg, V, erro: erroCalc, html } = useCalculo(form, S);
+  const calc = { erro: erroCalc };
+  const pendente = !!form && JSON.stringify(form) !== salvo?.json;
 
-  const cfg = useMemo(() => (form ? formParaCfg(form) : null), [form]);
-  const calc = useMemo(() => {
-    if (!cfg) return { V: null, erro: "" };
-    try { return { V: calcular(cfg), erro: "" }; }
-    catch (e) { return { V: null, erro: (e as Error).message.replace("config.pavimentos precisa", "Informe") }; }
-  }, [cfg]);
-  const V = calc.V;
-
-  const html = useMemo(() => {
-    if (!V || !S || !cfg) return "";
-    return renderProposta(V, cfg, S, imagensPreview(S), fontCssUrl(location.origin + "/fonts/"));
-  }, [V, S, cfg]);
+  useEffect(() => {
+    if (!pendente) return;
+    const aviso = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener("beforeunload", aviso);
+    return () => window.removeEventListener("beforeunload", aviso);
+  }, [pendente]);
 
   async function ler(files: File[]) {
     if (!S || !files.length) return;
@@ -87,8 +93,8 @@ export default function NovaProposta() {
     setEtapa("form");
   }
 
-  function nova() {
-    if (form && (form.cliente || form.moM2 || arquivos.length) && !confirm("Descartar esta proposta e começar outra? Os dados preenchidos serão apagados.")) return;
+  function descartar() {
+    if (form && (form.cliente || form.moM2 || arquivos.length) && !confirm("Descartar esta proposta? Os dados preenchidos serão apagados.")) return;
     localStorage.removeItem(RASCUNHO);
     setForm(null);
     setArquivos([]);
@@ -96,22 +102,34 @@ export default function NovaProposta() {
     setEtapa("envio");
   }
 
+  async function gravar(extra: { pdfEm?: string } = {}) {
+    if (!form) return;
+    const dados = { form, arquivos, resumo: resumoDe(form, V), ...extra };
+    const p = id ? await api.atualizar(id, dados) : await api.criar(dados);
+    if (!id) {
+      setId(p.id);
+      localStorage.removeItem(RASCUNHO);
+      window.history.replaceState(null, "", `/propostas/${p.id}/editar`);
+    }
+    setSalvo({ json: JSON.stringify(form), em: p.atualizadaEm });
+  }
+
+  async function salvar() {
+    setSalvando(true);
+    setErro("");
+    try { await gravar(); }
+    catch (e) { setErro((e as Error).message); }
+    finally { setSalvando(false); }
+  }
+
   async function baixar() {
     if (!cfg || !S) return;
     setBaixando(true);
     setErro("");
     try {
-      const r = await fetch("/api/pdf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cfg, settings: S }) });
-      if (r.status === 401) { location.href = "/login"; return; }
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).erro || "Não foi possível gerar o PDF.");
-      const blob = await r.blob();
-      const nome = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") || "")?.[1] || "Proposta.pdf";
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = nome;
-      a.click();
-      URL.revokeObjectURL(a.href);
+      await baixarPdf(cfg, S);
       if (form?.moM2) { localStorage.setItem(ULTIMO_M2, form.moM2); setUltimoM2(form.moM2); }
+      await gravar({ pdfEm: new Date().toISOString() });
     } catch (e) {
       setErro((e as Error).message);
     } finally {
@@ -119,7 +137,11 @@ export default function NovaProposta() {
     }
   }
 
-  if (!S) return <div className="pagina" />;
+  if (!S || etapa === "carregando") return <div className="pagina"><div className="esqueleto bloco-esq" /></div>;
+
+  if (idInicial && !form) {
+    return <div className="pagina"><Link href="/propostas" className="voltar"><Icone n="voltar" t={16} />Propostas</Link><div className="aviso"><b>Não foi possível abrir</b>{erro || "Proposta não encontrada."}</div></div>;
+  }
 
   if (etapa !== "form" || !form) {
     return (
@@ -173,19 +195,31 @@ export default function NovaProposta() {
   ].filter(Boolean)) as { id: string; t: string; opc?: boolean }[];
   const nPend = faltas.filter((f) => !f.opc).length;
   const ir = (id: string) => { const el = document.getElementById(id); el?.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => el?.focus({ preventScroll: true }), 350); };
-  const botaoPdf = (cls = "") => (
-    <button className={"btn prim " + cls} onClick={baixar} disabled={!V || baixando}>{baixando ? "Gerando PDF" : "Baixar PDF"}</button>
+  const botoes = (mobile = false) => (
+    <>
+      <button className={"btn prim" + (mobile ? "" : " cheio")} onClick={salvar} disabled={salvando || !pendente}>
+        <Icone n="check" t={16} />{salvando ? "Salvando" : pendente ? "Salvar" : "Salva"}
+      </button>
+      <button className="btn" onClick={baixar} disabled={!V || baixando} title="Baixar PDF" aria-label="Baixar PDF">
+        <Icone n="baixar" t={16} />{mobile ? "" : baixando ? "Gerando PDF" : "PDF"}
+      </button>
+    </>
   );
 
   return (
     <div className="pagina com-barra">
       <div className="duas">
         <div>
+          <Link href={id ? `/propostas/${id}` : "/propostas"} className="voltar"><Icone n="voltar" t={16} />{id ? "Voltar à proposta" : "Propostas"}</Link>
           <div className="cab">
-            <h1>{form.cliente || "Nova proposta"}</h1>
-            <button className="link" onClick={nova}>Começar outra</button>
+            <h1>{form.cliente || (id ? "Sem nome" : "Nova proposta")}</h1>
+            {!id && <button className="link" onClick={descartar}>Descartar</button>}
           </div>
-          <p className="sub">{arquivos.length ? `Lido de ${arquivos.join(", ")}. Confira os dados antes de gerar.` : "Preenchimento manual."}</p>
+          <p className="sub estado">
+            <span className={"ponto " + (pendente ? "aberto" : "salvo")} />
+            {salvando ? "Salvando" : pendente ? (id ? "Alterações não salvas" : "Ainda não salva no histórico") : `Salva ${quando(salvo!.em)}`}
+            {arquivos.length > 0 && <span className="arq">· lida de {arquivos.join(", ")}</span>}
+          </p>
 
           {form.pontos.length > 0 && (
             <div className="aviso">
@@ -345,7 +379,7 @@ export default function NovaProposta() {
               V && <div className="pronta"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>Tudo preenchido</div>
             )}
             {erro && <p className="erro">{erro}</p>}
-            <div className="acoes">{botaoPdf("cheio")}</div>
+            <div className="acoes">{botoes()}</div>
           </div>
           {html && (
             <>
@@ -359,7 +393,7 @@ export default function NovaProposta() {
       </div>
       <div className="barra-mobile">
         <div><b>{V ? brl(V.TOT) : "a preencher"}</b><span>{nPend ? (nPend === 1 ? "1 pendência" : `${nPend} pendências`) : "total do investimento"}</span></div>
-        {botaoPdf()}
+        <div className="acoes-m">{botoes(true)}</div>
       </div>
     </div>
   );
