@@ -1,0 +1,334 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { calcular } from "@/lib/calc/calculo.js";
+import { renderProposta } from "@/lib/proposta-html";
+import { fontCssUrl } from "@/lib/fontes";
+import { formDaExtracao, formParaCfg, formVazio, num, somaAreas, type Form } from "@/lib/form";
+import { imagensPreview, useSettings } from "@/lib/cliente/settings-client";
+import { prepararEntrada } from "@/lib/cliente/arquivos";
+import Previa from "./Previa";
+
+const RASCUNHO = "fb_rascunho";
+const ULTIMO_M2 = "fb_ultimo_m2";
+const brl = (v: number) => (isFinite(v) ? "R$ " + v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "a preencher");
+const m2 = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " m²";
+
+type Etapa = "envio" | "lendo" | "form";
+
+export default function NovaProposta() {
+  const { settings: S } = useSettings();
+  const [etapa, setEtapa] = useState<Etapa>("envio");
+  const [form, setForm] = useState<Form | null>(null);
+  const [arquivos, setArquivos] = useState<string[]>([]);
+  const [status, setStatus] = useState("");
+  const [erro, setErro] = useState("");
+  const [baixando, setBaixando] = useState(false);
+  const [sobre, setSobre] = useState(false);
+  const [ultimoM2, setUltimoM2] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+
+  // Retoma o rascunho salvo neste navegador.
+  useEffect(() => {
+    if (!S) return;
+    try {
+      const r = JSON.parse(localStorage.getItem(RASCUNHO) || "null");
+      if (r?.form) { setForm({ ...formVazio(S), ...r.form }); setArquivos(r.arquivos || []); setEtapa("form"); }
+      setUltimoM2(localStorage.getItem(ULTIMO_M2) || "");
+    } catch {}
+  }, [S]);
+
+  useEffect(() => {
+    if (form && etapa === "form") {
+      try { localStorage.setItem(RASCUNHO, JSON.stringify({ form, arquivos })); } catch {}
+    }
+  }, [form, arquivos, etapa]);
+
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
+
+  const cfg = useMemo(() => (form ? formParaCfg(form) : null), [form]);
+  const calc = useMemo(() => {
+    if (!cfg) return { V: null, erro: "" };
+    try { return { V: calcular(cfg), erro: "" }; }
+    catch (e) { return { V: null, erro: (e as Error).message.replace("config.pavimentos precisa", "Informe") }; }
+  }, [cfg]);
+  const V = calc.V;
+
+  const html = useMemo(() => {
+    if (!V || !S || !cfg) return "";
+    return renderProposta(V, cfg, S, imagensPreview(S), fontCssUrl(location.origin + "/fonts/"));
+  }, [V, S, cfg]);
+
+  async function ler(files: File[]) {
+    if (!S || !files.length) return;
+    setErro("");
+    setArquivos(files.map((f) => f.name));
+    setEtapa("lendo");
+    try {
+      setStatus("Preparando os arquivos");
+      const entrada = await prepararEntrada(files, setStatus);
+      setStatus("Lendo o projeto. Costuma levar de 30 segundos a 1 minuto");
+      const r = await fetch("/api/extrair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(entrada) });
+      if (r.status === 401) { location.href = "/login"; return; }
+      const j = await r.json().catch(() => ({ erro: r.status === 413 ? "Arquivo grande demais para enviar." : "Falha na leitura do projeto." }));
+      if (!r.ok) throw new Error(j.erro);
+      setForm(formDaExtracao(S, j));
+      setEtapa("form");
+    } catch (e) {
+      setErro((e as Error).message);
+      setEtapa("envio");
+    }
+  }
+
+  function manual() {
+    if (!S) return;
+    setForm(formVazio(S));
+    setArquivos([]);
+    setEtapa("form");
+  }
+
+  function nova() {
+    localStorage.removeItem(RASCUNHO);
+    setForm(null);
+    setArquivos([]);
+    setErro("");
+    setEtapa("envio");
+  }
+
+  async function baixar() {
+    if (!cfg || !S) return;
+    setBaixando(true);
+    setErro("");
+    try {
+      const r = await fetch("/api/pdf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cfg, settings: S }) });
+      if (r.status === 401) { location.href = "/login"; return; }
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).erro || "Não foi possível gerar o PDF.");
+      const blob = await r.blob();
+      const nome = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") || "")?.[1] || "Proposta.pdf";
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = nome;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      if (form?.moM2) { localStorage.setItem(ULTIMO_M2, form.moM2); setUltimoM2(form.moM2); }
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setBaixando(false);
+    }
+  }
+
+  if (!S) return <div className="pagina" />;
+
+  if (etapa !== "form" || !form) {
+    return (
+      <div className="pagina">
+        <div className="envio">
+          {etapa === "lendo" ? (
+            <div className="lendo">
+              <strong>{status}</strong>
+              <div className="arquivos">{arquivos.join(", ")}</div>
+              <div className="barra"><div /></div>
+            </div>
+          ) : (
+            <>
+              <h1>Nova proposta</h1>
+              <p className="sub">O sistema lê cliente, endereço, áreas por pavimento e lajes direto do projeto. Você confere e informa o valor por m².</p>
+              <div
+                className={"soltar" + (sobre ? " sobre" : "")}
+                onClick={() => input.current?.click()}
+                onDragOver={(e) => { e.preventDefault(); setSobre(true); }}
+                onDragLeave={() => setSobre(false)}
+                onDrop={(e) => { e.preventDefault(); setSobre(false); ler(Array.from(e.dataTransfer.files)); }}
+              >
+                <strong>Envie o PDF do projeto arquitetônico</strong>
+                <p>Arraste aqui ou clique para escolher. Pode mandar mais de um arquivo (pranchas separadas) ou imagens das plantas.</p>
+              </div>
+              <input ref={input} type="file" accept="application/pdf,image/*" multiple hidden onChange={(e) => ler(Array.from(e.target.files || []))} />
+              {erro && <p className="erro">{erro}</p>}
+              <p className="alt">Sem o projeto em mãos? <button className="link" onClick={manual}>Preencher os dados manualmente</button></p>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const km = num(form.distanciaKm);
+  const longe = km > 150;
+  const soma = somaAreas(form);
+  const faltas = [
+    !isFinite(num(form.moM2)) && "valor por m² de mão de obra",
+    !form.cliente.trim() && "nome do cliente",
+    !form.obra.trim() && "endereço da obra",
+    !form.inicio && "mês de início (opcional)",
+  ].filter(Boolean) as string[];
+
+  return (
+    <div className="pagina">
+      <div className="duas">
+        <div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
+            <h1>{form.cliente || "Nova proposta"}</h1>
+            <button className="link" onClick={nova}>Começar outra</button>
+          </div>
+          <p className="sub">{arquivos.length ? `Lido de ${arquivos.join(", ")}. Confira os dados antes de gerar.` : "Preenchimento manual."}</p>
+
+          {form.pontos.length > 0 && (
+            <div className="aviso">
+              <b>Conferir no projeto</b>
+              <ul>{form.pontos.map((p, i) => <li key={i}>{p}</li>)}</ul>
+            </div>
+          )}
+
+          <section className="bloco">
+            <h2>Valores</h2>
+            <div className="campo destaque">
+              <label htmlFor="mo">Mão de obra até a fase cinza</label>
+              <div className="prefixo sufixo">
+                <span>R$</span>
+                <input id="mo" type="text" inputMode="decimal" value={form.moM2} placeholder={ultimoM2 ? `último usado: ${ultimoM2}` : "por m²"} onChange={(e) => set("moM2", e.target.value)} />
+                <span style={{ left: "auto", right: 10 }}>/m²</span>
+              </div>
+              <div className="dica">Valor cheio por m², já com o BDI. Confirme com o Ronildo antes de enviar ao cliente.</div>
+            </div>
+            <div className="linha">
+              <div className="campo">
+                <label htmlFor="bdi">BDI</label>
+                <div className="sufixo"><input id="bdi" type="text" inputMode="decimal" value={form.bdiPct} onChange={(e) => set("bdiPct", e.target.value)} /><span>%</span></div>
+                <div className="dica">Incluso no valor por m².</div>
+              </div>
+              <div className="campo">
+                <label htmlFor="imp">Impostos (nota fiscal)</label>
+                <div className="sufixo"><input id="imp" type="text" inputMode="decimal" value={form.impostosPct} onChange={(e) => set("impostosPct", e.target.value)} /><span>%</span></div>
+                <div className="dica">Somados ao total.</div>
+              </div>
+            </div>
+          </section>
+
+          <section className="bloco">
+            <h2>Cliente e obra</h2>
+            <div className="campo"><label htmlFor="cli">Cliente</label><input id="cli" type="text" value={form.cliente} onChange={(e) => set("cliente", e.target.value)} /></div>
+            <div className="campo"><label htmlFor="obra">Endereço da obra</label><input id="obra" type="text" value={form.obra} onChange={(e) => set("obra", e.target.value)} /></div>
+            <div className="linha">
+              <div className="campo"><label htmlFor="cid">Cidade</label><input id="cid" type="text" value={form.cidade} onChange={(e) => set("cidade", e.target.value)} /></div>
+              <div className="campo">
+                <label htmlFor="km">Distância de São Paulo</label>
+                <div className="sufixo"><input id="km" type="text" inputMode="numeric" value={form.distanciaKm} onChange={(e) => set("distanciaKm", e.target.value)} /><span>km</span></div>
+              </div>
+            </div>
+            <div className="linha">
+              <div className="campo"><label htmlFor="tit">Título da proposta</label><input id="tit" type="text" value={form.titulo} placeholder={V?.TITULO} onChange={(e) => set("titulo", e.target.value)} /></div>
+              <div className="campo"><label htmlFor="tipo">Tipo</label><input id="tipo" type="text" value={form.tipo} placeholder={V?.TIPO} onChange={(e) => set("tipo", e.target.value)} /></div>
+            </div>
+          </section>
+
+          <section className="bloco">
+            <h2>Áreas e estrutura</h2>
+            {form.pavimentos.map((p, i) => (
+              <div className="pav" key={i}>
+                <input type="text" value={p.nome} aria-label="Pavimento" onChange={(e) => set("pavimentos", form.pavimentos.map((x, j) => (j === i ? { ...x, nome: e.target.value } : x)))} />
+                <div className="sufixo"><input type="text" inputMode="decimal" value={p.area} aria-label="Área" onChange={(e) => set("pavimentos", form.pavimentos.map((x, j) => (j === i ? { ...x, area: e.target.value } : x)))} /><span>m²</span></div>
+                <button className="x" title="Remover" onClick={() => set("pavimentos", form.pavimentos.filter((_, j) => j !== i))} disabled={form.pavimentos.length === 1}>×</button>
+              </div>
+            ))}
+            <div className="campo"><button className="link" onClick={() => set("pavimentos", [...form.pavimentos, { nome: "Superior", area: "" }])}>Adicionar pavimento</button></div>
+            <div className="campo">
+              <label htmlFor="ac">Área cobrada</label>
+              <div className="sufixo"><input id="ac" type="text" inputMode="decimal" value={form.areaCobrada} placeholder={soma ? soma.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) : ""} onChange={(e) => set("areaCobrada", e.target.value)} /><span>m²</span></div>
+              <div className="dica">Em branco usa a soma dos pavimentos.</div>
+            </div>
+            <label className="check"><input type="checkbox" checked={form.lajes} onChange={(e) => set("lajes", e.target.checked)} /> Laje de piso com EPS entre pavimentos</label>
+            <label className="check"><input type="checkbox" checked={form.lajeCobertura} onChange={(e) => set("lajeCobertura", e.target.checked)} /> Laje de cobertura com EPS</label>
+            <div className="campo">
+              <span className="rotulo">Complexidade do projeto</span>
+              <div className="seg">
+                {(["simples", "media", "alta"] as const).map((c) => (
+                  <button key={c} className={form.complexidade === c ? "on" : ""} onClick={() => set("complexidade", c)}>{c === "media" ? "Média" : c[0].toUpperCase() + c.slice(1)}</button>
+                ))}
+              </div>
+              <div className="dica">Ajusta o prazo: simples 1,00, média 1,15, alta 1,30.</div>
+            </div>
+          </section>
+
+          <section className="bloco">
+            <h2>Prazo e pagamento</h2>
+            <div className="linha">
+              <div className="campo"><label htmlFor="ini">Mês de início</label><input id="ini" type="month" value={form.inicio} onChange={(e) => set("inicio", e.target.value)} /></div>
+              <div className="campo">
+                <label htmlFor="val">Validade</label>
+                <div className="sufixo"><input id="val" type="text" inputMode="numeric" value={form.validadeDias} onChange={(e) => set("validadeDias", e.target.value)} /><span>dias</span></div>
+              </div>
+            </div>
+            <div className="campo">
+              <span className="rotulo">Forma de pagamento</span>
+              <div className="seg">
+                <button className={form.pagModo === "medicao" ? "on" : ""} onClick={() => set("pagModo", "medicao")}>Medição quinzenal</button>
+                <button className={form.pagModo === "parcelas" ? "on" : ""} onClick={() => set("pagModo", "parcelas")}>Parcelas iguais</button>
+              </div>
+              <div className="dica">{form.pagModo === "medicao" ? "Entrada e o restante pago a cada 15 dias conforme o avanço do cronograma." : "Entrada e parcelas iguais a cada 15 dias."}</div>
+            </div>
+            <div className={form.pagModo === "parcelas" ? "linha3" : "linha"}>
+              <div className="campo"><label htmlFor="ent">Entrada</label><div className="sufixo"><input id="ent" type="text" inputMode="decimal" value={form.entradaPct} onChange={(e) => set("entradaPct", e.target.value)} /><span>%</span></div></div>
+              {form.pagModo === "parcelas" && (
+                <div className="campo"><label htmlFor="par">Parcelas</label><input id="par" type="text" inputMode="numeric" value={form.parcelas} onChange={(e) => set("parcelas", e.target.value)} /></div>
+              )}
+              <div className="campo"><label htmlFor="pix">Desconto no Pix</label><div className="sufixo"><input id="pix" type="text" inputMode="decimal" value={form.pixPct} onChange={(e) => set("pixPct", e.target.value)} /><span>%</span></div></div>
+            </div>
+            {longe && (
+              <div className="campo">
+                <span className="rotulo">Logística ({km} km de São Paulo)</span>
+                <div className="seg" style={{ marginBottom: 10 }}>
+                  <button className={form.logModo === "a_parte" ? "on" : ""} onClick={() => set("logModo", "a_parte")}>À parte</button>
+                  <button className={form.logModo === "embutida" ? "on" : ""} onClick={() => set("logModo", "embutida")}>Embutida no total</button>
+                  <button className={form.logModo === "nenhuma" ? "on" : ""} onClick={() => set("logModo", "nenhuma")}>Sem logística</button>
+                </div>
+                {form.logModo !== "nenhuma" && (
+                  <>
+                    <div className="prefixo"><span>R$</span><input type="text" inputMode="decimal" value={form.logValor} placeholder={V?.LOG_EST?.valor ? V.LOG_EST.valor.toLocaleString("pt-BR") : ""} onChange={(e) => set("logValor", e.target.value)} /></div>
+                    {V?.LOG_EST?.linhas?.length > 0 && (
+                      <div className="dica" style={{ whiteSpace: "pre-line" }}>{"Estimativa automática, use se não tiver outro valor:\n" + V.LOG_EST.resumo}</div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="bloco">
+            <h2>Textos do projeto</h2>
+            <div className="campo">
+              <label htmlFor="diag">Diagnóstico</label>
+              <textarea id="diag" rows={8} value={form.diagnostico} onChange={(e) => set("diagnostico", e.target.value)} />
+              <div className="dica">Separe os parágrafos com uma linha em branco.</div>
+            </div>
+            <div className="campo">
+              <label htmlFor="ni">Itens não inclusos deste projeto</label>
+              <textarea id="ni" rows={3} value={form.naoIncluso} onChange={(e) => set("naoIncluso", e.target.value)} />
+              <div className="dica">Um por linha. Fundação, sondagem, projeto estrutural, materiais, piscina e muros já entram sempre.</div>
+            </div>
+          </section>
+        </div>
+
+        <div className="lado">
+          <div className="resumo">
+            <div className="rot">Total do investimento</div>
+            <div className="total">{V ? brl(V.TOT) : "a preencher"}</div>
+            {V && V.LOG_MODO === "a_parte" && <div className="dica">+ logística à parte {brl(V.LOGISTICA)}</div>}
+            <div className="nums">
+              <div><b>{V ? brl(V.AVISTA) : "-"}</b><span>no Pix</span></div>
+              <div><b>{V ? `${V.PRAZO} dias úteis` : "-"}</b><span>{V?.ENTREGA_TXT ? `entrega em ${V.ENTREGA_TXT}` : "prazo da fase cinza"}</span></div>
+              <div><b>{V ? m2(V.A) : "-"}</b><span>{V ? `${V.MEDICOES ? V.MEDICOES.length + " medições" : V.N_P + " parcelas"}` : ""}</span></div>
+            </div>
+            {calc.erro && <p className="erro">{calc.erro}</p>}
+            {faltas.length > 0 && <p className="dica" style={{ marginTop: 0 }}>Falta: {faltas.join(", ")}. Campos sem dado saem marcados como [A PREENCHER].</p>}
+            {erro && <p className="erro">{erro}</p>}
+            <div className="acoes">
+              <button className="btn prim cheio" onClick={baixar} disabled={!V || baixando}>{baixando ? "Gerando PDF" : "Baixar PDF"}</button>
+            </div>
+          </div>
+          {html && <Previa html={html} />}
+        </div>
+      </div>
+    </div>
+  );
+}

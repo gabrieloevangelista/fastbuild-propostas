@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Propostas FASTBUILD
 
-## Getting Started
+Sistema interno que transforma o projeto arquitetônico em PDF na proposta de mão de obra da FASTBUILD, no mesmo layout usado hoje.
 
-First, run the development server:
+## Como funciona
+
+1. Envie o PDF do projeto (uma ou mais pranchas, ou imagens das plantas).
+2. O Claude lê cliente, endereço, cidade, áreas por pavimento, lajes e escreve o diagnóstico. Dúvidas aparecem em "Conferir no projeto".
+3. Informe o valor por m² de mão de obra até a fase cinza. BDI (15%, incluso no m²) e impostos (20%, somados ao total) já vêm preenchidos e podem ser alterados.
+4. Confira o resumo e a prévia ao lado e clique em **Baixar PDF**.
+
+Cronograma, medições quinzenais, logística (acima de 150 km de SP) e Pix com desconto são calculados pelas mesmas regras do gerador anterior (`src/lib/calc`).
+
+Em **Configurações** dá para trocar logo, imagens, cores, textos fixos, contato e valores padrão.
+
+## Colocar no ar na Vercel
+
+1. Em vercel.com, **Add New > Project** e importe este repositório. Não precisa mudar nada no build.
+2. Em **Settings > Environment Variables**, crie:
+   - `ANTHROPIC_API_KEY`: chave criada em console.anthropic.com (API Keys). A conta precisa de créditos.
+   - `APP_PASSWORD`: a senha que você vai usar para entrar.
+3. Em **Storage > Create > Blob**, crie um Blob Store e conecte ao projeto. Isso cria o `BLOB_READ_WRITE_TOKEN` sozinho e faz as configurações valerem em qualquer computador.
+4. Faça um novo deploy (**Deployments > Redeploy**) para as variáveis valerem.
+
+Sem `APP_PASSWORD` o site publicado fica bloqueado. Sem Blob Store, as configurações ficam salvas só no navegador.
+
+## Custo
+
+A leitura de cada projeto usa a API do Claude (modelo Opus 5.5, US$ 4 por milhão de tokens de entrada e US$ 20 por milhão de saída). Um projeto de 5 a 10 pranchas fica em torno de US$ 0,10 a US$ 0,30. Gerar o PDF e mexer nos valores não usa a API.
+
+## Rodar localmente
 
 ```bash
+npm install
+cp .env.example .env.local   # preencha ANTHROPIC_API_KEY e, para o PDF, CHROME_PATH
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Estrutura
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `src/lib/calc`: cálculo (valores, BDI, impostos, cronograma, medições, logística).
+- `src/lib/proposta-html.ts`: layout da proposta em HTML A4, usado na prévia e no PDF.
+- `src/lib/server/extrair.ts`: leitura do projeto com a API do Claude.
+- `src/lib/server/pdf.ts`: geração do PDF com Chromium (`@sparticuz/chromium` na Vercel).
+- `src/app/api/*`: rotas de login, configurações, leitura do projeto e PDF.
