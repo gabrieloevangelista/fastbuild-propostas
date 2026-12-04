@@ -25,6 +25,7 @@ export default function NovaProposta() {
   const [baixando, setBaixando] = useState(false);
   const [sobre, setSobre] = useState(false);
   const [ultimoM2, setUltimoM2] = useState("");
+  const [verPrevia, setVerPrevia] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   // Retoma o rascunho salvo neste navegador.
@@ -87,6 +88,7 @@ export default function NovaProposta() {
   }
 
   function nova() {
+    if (form && (form.cliente || form.moM2 || arquivos.length) && !confirm("Descartar esta proposta e começar outra? Os dados preenchidos serão apagados.")) return;
     localStorage.removeItem(RASCUNHO);
     setForm(null);
     setArquivos([]);
@@ -135,13 +137,20 @@ export default function NovaProposta() {
               <p className="sub">O sistema lê cliente, endereço, áreas por pavimento e lajes direto do projeto. Você confere e informa o valor por m².</p>
               <div
                 className={"soltar" + (sobre ? " sobre" : "")}
+                role="button"
+                tabIndex={0}
                 onClick={() => input.current?.click()}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.current?.click(); } }}
                 onDragOver={(e) => { e.preventDefault(); setSobre(true); }}
                 onDragLeave={() => setSobre(false)}
                 onDrop={(e) => { e.preventDefault(); setSobre(false); ler(Array.from(e.dataTransfer.files)); }}
               >
-                <strong>Envie o PDF do projeto arquitetônico</strong>
-                <p>Arraste aqui ou clique para escolher. Pode mandar mais de um arquivo (pranchas separadas) ou imagens das plantas.</p>
+                <div className="ico">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 15V4" /><path d="m7 9 5-5 5 5" /><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></svg>
+                </div>
+                <strong>{sobre ? "Solte para ler o projeto" : "Envie o projeto arquitetônico"}</strong>
+                <p>Arraste os arquivos aqui ou clique para escolher. Pranchas separadas podem ir juntas.</p>
+                <p className="fmt">PDF, JPG ou PNG</p>
               </div>
               <input ref={input} type="file" accept="application/pdf,image/*" multiple hidden onChange={(e) => ler(Array.from(e.target.files || []))} />
               {erro && <p className="erro">{erro}</p>}
@@ -156,18 +165,23 @@ export default function NovaProposta() {
   const km = num(form.distanciaKm);
   const longe = km > 150;
   const soma = somaAreas(form);
-  const faltas = [
-    !isFinite(num(form.moM2)) && "valor por m² de mão de obra",
-    !form.cliente.trim() && "nome do cliente",
-    !form.obra.trim() && "endereço da obra",
-    !form.inicio && "mês de início (opcional)",
-  ].filter(Boolean) as string[];
+  const faltas = ([
+    !isFinite(num(form.moM2)) && { id: "mo", t: "Valor por m² de mão de obra" },
+    !form.cliente.trim() && { id: "cli", t: "Nome do cliente" },
+    !form.obra.trim() && { id: "obra", t: "Endereço da obra" },
+    !form.inicio && { id: "ini", t: "Mês de início", opc: true },
+  ].filter(Boolean)) as { id: string; t: string; opc?: boolean }[];
+  const nPend = faltas.filter((f) => !f.opc).length;
+  const ir = (id: string) => { const el = document.getElementById(id); el?.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => el?.focus({ preventScroll: true }), 350); };
+  const botaoPdf = (cls = "") => (
+    <button className={"btn prim " + cls} onClick={baixar} disabled={!V || baixando}>{baixando ? "Gerando PDF" : "Baixar PDF"}</button>
+  );
 
   return (
-    <div className="pagina">
+    <div className="pagina com-barra">
       <div className="duas">
         <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
+          <div className="cab">
             <h1>{form.cliente || "Nova proposta"}</h1>
             <button className="link" onClick={nova}>Começar outra</button>
           </div>
@@ -320,14 +334,32 @@ export default function NovaProposta() {
               <div><b>{V ? m2(V.A) : "-"}</b><span>{V ? `${V.MEDICOES ? V.MEDICOES.length + " medições" : V.N_P + " parcelas"}` : ""}</span></div>
             </div>
             {calc.erro && <p className="erro">{calc.erro}</p>}
-            {faltas.length > 0 && <p className="dica" style={{ marginTop: 0 }}>Falta: {faltas.join(", ")}. Campos sem dado saem marcados como [A PREENCHER].</p>}
+            {faltas.length > 0 ? (
+              <ul className="pend">
+                <li className="tit">Antes de enviar</li>
+                {faltas.map((f) => (
+                  <li key={f.id} className={f.opc ? "opc" : ""}><button onClick={() => ir(f.id)}>{f.t}{f.opc ? " (opcional)" : ""}</button></li>
+                ))}
+              </ul>
+            ) : (
+              V && <div className="pronta"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>Tudo preenchido</div>
+            )}
             {erro && <p className="erro">{erro}</p>}
-            <div className="acoes">
-              <button className="btn prim cheio" onClick={baixar} disabled={!V || baixando}>{baixando ? "Gerando PDF" : "Baixar PDF"}</button>
-            </div>
+            <div className="acoes">{botaoPdf("cheio")}</div>
           </div>
-          {html && <Previa html={html} />}
+          {html && (
+            <>
+              <button className="btn cheio btn-mobile-previa" onClick={() => setVerPrevia(!verPrevia)}>{verPrevia ? "Ocultar prévia" : "Ver prévia da proposta"}</button>
+              <div className={"rolar previa-area" + (verPrevia ? " aberta" : "")}>
+                <Previa html={html} />
+              </div>
+            </>
+          )}
         </div>
+      </div>
+      <div className="barra-mobile">
+        <div><b>{V ? brl(V.TOT) : "a preencher"}</b><span>{nPend ? (nPend === 1 ? "1 pendência" : `${nPend} pendências`) : "total do investimento"}</span></div>
+        {botaoPdf()}
       </div>
     </div>
   );

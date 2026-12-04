@@ -220,8 +220,8 @@ export default function Configuracoes() {
         </div>
 
         <div className="lado">
-          <p className="dica" style={{ marginTop: 0 }}>Prévia com um cliente de exemplo.</p>
-          {html && <Previa html={html} />}
+          <p className="legenda">Prévia com um cliente de exemplo{alterado ? ", com as alterações ainda não salvas" : ""}.</p>
+          {html && <div className="rolar"><Previa html={html} /></div>}
         </div>
       </div>
     </div>

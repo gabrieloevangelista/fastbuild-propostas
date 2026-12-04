@@ -8,8 +8,8 @@ export default function Topo() {
   return (
     <header className="topo">
       <Link href="/" className="marca">
-        <img src="/brand/logo_small.png" alt="" />
-        FASTBUILD <span>Propostas</span>
+        <span className="selo"><img src="/brand/logo_small.png" alt="" /></span>
+        <span className="nome">FASTBUILD</span><span className="secao">Propostas</span>
       </Link>
       <nav className="nav">
         <Link href="/" className={p === "/" ? "ativo" : ""}>Nova proposta</Link>
