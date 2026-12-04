@@ -8,6 +8,7 @@ import { imagensPreview, useSettings } from "@/lib/cliente/settings-client";
 import { imagemParaDataUrl } from "@/lib/cliente/arquivos";
 import { num } from "@/lib/form";
 import Previa from "./Previa";
+import { useTema } from "@/lib/cliente/tema";
 
 const EXEMPLO = {
   cliente: "Cliente Exemplo",
@@ -37,6 +38,7 @@ export default function Configuracoes() {
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [versao, setVersao] = useState(0);
+  const { tema, setTema } = useTema();
 
   useEffect(() => { if (settings && !d) setD(structuredClone(settings)); }, [settings, d]);
 
@@ -93,6 +95,19 @@ export default function Configuracoes() {
               Para as configurações valerem em qualquer computador, crie um Blob Store no projeto da Vercel (Storage, Blob) e faça um novo deploy.
             </div>
           )}
+
+          <section className="bloco">
+            <h2>Aparência</h2>
+            <div className="temas" role="radiogroup" aria-label="Tema">
+              {(["claro", "escuro"] as const).map((t) => (
+                <button key={t} role="radio" aria-checked={tema === t} className={`tema tema-${t}` + (tema === t ? " on" : "")} onClick={() => setTema(t)}>
+                  <div className="mini"><i /><b /></div>
+                  <span>{t === "claro" ? "Claro" : "Escuro"}</span>
+                </button>
+              ))}
+            </div>
+            <div className="dica" style={{ marginTop: -6, marginBottom: 16 }}>Muda na hora e fica salvo neste navegador.</div>
+          </section>
 
           <section className="bloco">
             <h2>Imagens</h2>

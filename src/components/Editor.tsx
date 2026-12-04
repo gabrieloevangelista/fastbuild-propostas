@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { formDaExtracao, formVazio, num, somaAreas, type Form } from "@/lib/form";
+import { formDaExtracao, formParaCfg, formVazio, num, somaAreas, type Form } from "@/lib/form";
+import { calcular } from "@/lib/calc/calculo.js";
 import { useSettings } from "@/lib/cliente/settings-client";
 import { prepararEntrada } from "@/lib/cliente/arquivos";
 import { api } from "@/lib/cliente/propostas-api";
@@ -29,6 +30,7 @@ export default function Editor({ id: idInicial }: { id?: string }) {
   const [sobre, setSobre] = useState(false);
   const [ultimoM2, setUltimoM2] = useState("");
   const [verPrevia, setVerPrevia] = useState(false);
+  const [rascunho, setRascunho] = useState<{ form: Form; arquivos: string[] } | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   // Proposta existente vem do histórico; uma nova retoma o rascunho deste navegador.
@@ -43,7 +45,7 @@ export default function Editor({ id: idInicial }: { id?: string }) {
     }
     try {
       const r = JSON.parse(localStorage.getItem(RASCUNHO) || "null");
-      if (r?.form) { setForm({ ...formVazio(S), ...r.form }); setArquivos(r.arquivos || []); setEtapa("form"); }
+      if (r?.form) setRascunho({ form: { ...formVazio(S), ...r.form }, arquivos: r.arquivos || [] });
     } catch {}
   }, [S, idInicial]);
 
@@ -78,12 +80,35 @@ export default function Editor({ id: idInicial }: { id?: string }) {
       if (r.status === 401) { location.href = "/login"; return; }
       const j = await r.json().catch(() => ({ erro: r.status === 413 ? "Arquivo grande demais para enviar." : "Falha na leitura do projeto." }));
       if (!r.ok) throw new Error(j.erro);
-      setForm(formDaExtracao(S, j));
+      const f = formDaExtracao(S, j);
+      // Sem padrão nas configurações, usa o último valor por m² aplicado para a proposta já sair calculada.
+      if (!f.moM2) f.moM2 = localStorage.getItem(ULTIMO_M2) || "";
+      setForm(f);
       setEtapa("form");
+      // Já entra no histórico, calculada, assim que a leitura termina.
+      try {
+        let V = null;
+        try { V = calcular(formParaCfg(f)); } catch {}
+        const nomes = files.map((x) => x.name);
+        const p = await api.criar({ form: f, arquivos: nomes, resumo: resumoDe(f, V) });
+        setId(p.id);
+        localStorage.removeItem(RASCUNHO);
+        window.history.replaceState(null, "", `/propostas/${p.id}/editar`);
+        setSalvo({ json: JSON.stringify(f), em: p.atualizadaEm });
+      } catch (e) {
+        setErro("A proposta foi lida mas não entrou no histórico: " + (e as Error).message);
+      }
     } catch (e) {
       setErro((e as Error).message);
       setEtapa("envio");
     }
+  }
+
+  function continuar() {
+    if (!rascunho) return;
+    setForm(rascunho.form);
+    setArquivos(rascunho.arquivos);
+    setEtapa("form");
   }
 
   function manual() {
@@ -112,6 +137,7 @@ export default function Editor({ id: idInicial }: { id?: string }) {
       window.history.replaceState(null, "", `/propostas/${p.id}/editar`);
     }
     setSalvo({ json: JSON.stringify(form), em: p.atualizadaEm });
+    if (isFinite(num(form.moM2))) { localStorage.setItem(ULTIMO_M2, form.moM2); setUltimoM2(form.moM2); }
   }
 
   async function salvar() {
@@ -155,8 +181,17 @@ export default function Editor({ id: idInicial }: { id?: string }) {
             </div>
           ) : (
             <>
+              {rascunho && (
+                <div className="retomar">
+                  <span>Você tem um rascunho não salvo{rascunho.form.cliente ? <> de <b>{rascunho.form.cliente}</b></> : ""}.</span>
+                  <span className="retomar-acoes">
+                    <button className="link" onClick={continuar}>Continuar</button>
+                    <button className="link apagar" onClick={() => { localStorage.removeItem(RASCUNHO); setRascunho(null); }}>Descartar</button>
+                  </span>
+                </div>
+              )}
               <h1>Nova proposta</h1>
-              <p className="sub">O sistema lê cliente, endereço, áreas por pavimento e lajes direto do projeto. Você confere e informa o valor por m².</p>
+              <p className="sub">Envie o PDF do projeto e a proposta sai calculada: cliente, endereço, áreas por pavimento, lajes e prazo. Ela já fica salva no histórico para você conferir e ajustar.</p>
               <div
                 className={"soltar" + (sobre ? " sobre" : "")}
                 role="button"
@@ -185,7 +220,6 @@ export default function Editor({ id: idInicial }: { id?: string }) {
   }
 
   const km = num(form.distanciaKm);
-  const longe = km > 150;
   const soma = somaAreas(form);
   const faltas = ([
     !isFinite(num(form.moM2)) && { id: "mo", t: "Valor por m² de mão de obra" },
@@ -322,22 +356,32 @@ export default function Editor({ id: idInicial }: { id?: string }) {
               )}
               <div className="campo"><label htmlFor="pix">Desconto no Pix</label><div className="sufixo"><input id="pix" type="text" inputMode="decimal" value={form.pixPct} onChange={(e) => set("pixPct", e.target.value)} /><span>%</span></div></div>
             </div>
-            {longe && (
+          </section>
+
+          <section className="bloco">
+            <h2>Logística</h2>
+            <div className="campo">
+              <div className="seg">
+                <button className={form.logModo === "nenhuma" ? "on" : ""} onClick={() => set("logModo", "nenhuma")}>Sem logística</button>
+                <button className={form.logModo === "a_parte" ? "on" : ""} onClick={() => set("logModo", "a_parte")}>À parte</button>
+                <button className={form.logModo === "embutida" ? "on" : ""} onClick={() => set("logModo", "embutida")}>Embutida no total</button>
+              </div>
+              <div className="dica">
+                {form.logModo === "nenhuma" ? "Nenhuma linha de logística na proposta. O custo fica dentro da mão de obra."
+                  : form.logModo === "a_parte" ? "Aparece como valor separado, fora do total da mão de obra."
+                  : "Somada ao total da proposta."}
+                {isFinite(km) && km > 0 && ` Obra a ${km} km de São Paulo.`}
+              </div>
+            </div>
+            {form.logModo !== "nenhuma" && (
               <div className="campo">
-                <span className="rotulo">Logística ({km} km de São Paulo)</span>
-                <div className="seg" style={{ marginBottom: 10 }}>
-                  <button className={form.logModo === "a_parte" ? "on" : ""} onClick={() => set("logModo", "a_parte")}>À parte</button>
-                  <button className={form.logModo === "embutida" ? "on" : ""} onClick={() => set("logModo", "embutida")}>Embutida no total</button>
-                  <button className={form.logModo === "nenhuma" ? "on" : ""} onClick={() => set("logModo", "nenhuma")}>Sem logística</button>
-                </div>
-                {form.logModo !== "nenhuma" && (
-                  <>
-                    <div className="prefixo"><span>R$</span><input type="text" inputMode="decimal" value={form.logValor} placeholder={V?.LOG_EST?.valor ? V.LOG_EST.valor.toLocaleString("pt-BR") : ""} onChange={(e) => set("logValor", e.target.value)} /></div>
-                    {V?.LOG_EST?.linhas?.length > 0 && (
-                      <div className="dica" style={{ whiteSpace: "pre-line" }}>{"Estimativa automática, use se não tiver outro valor:\n" + V.LOG_EST.resumo}</div>
-                    )}
-                  </>
-                )}
+                <label htmlFor="logv">Valor da logística</label>
+                <div className="prefixo"><span>R$</span><input id="logv" type="text" inputMode="decimal" value={form.logValor} placeholder={V?.LOG_EST?.valor ? V.LOG_EST.valor.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) : "0,00"} onChange={(e) => set("logValor", e.target.value)} /></div>
+                {V?.LOG_EST?.linhas?.length > 0 && !form.logValor ? (
+                  <div className="dica" style={{ whiteSpace: "pre-line" }}>{"Em branco usa a estimativa automática:\n" + V.LOG_EST.resumo}</div>
+                ) : !V?.LOG_EST?.valor && !isFinite(num(form.logValor)) ? (
+                  <div className="dica aviso-txt">Informe o valor para a logística entrar na proposta.</div>
+                ) : null}
               </div>
             )}
           </section>

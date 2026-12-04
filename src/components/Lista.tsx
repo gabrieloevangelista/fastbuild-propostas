@@ -49,7 +49,7 @@ export default function Lista() {
         <div>
           <h1>Propostas</h1>
           <p className="sub">
-            {itens === null ? "Carregando" : itens.length === 0 ? "Nenhuma proposta salva ainda." : `${itens.length} ${itens.length === 1 ? "proposta" : "propostas"} · ${brl(soma)} no total`}
+            {itens === null ? "Carregando" : itens.length === 0 ? "Nenhuma proposta salva ainda." : `${itens.length} ${itens.length === 1 ? "proposta" : "propostas"}${soma > 0 ? ` · ${brl(soma)} no total` : ""}`}
           </p>
         </div>
         <Link href="/propostas/nova" className="btn prim"><Icone n="mais" t={16} />Nova proposta</Link>

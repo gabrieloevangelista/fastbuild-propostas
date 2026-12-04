@@ -63,6 +63,7 @@ export function formDaExtracao(S: Settings, e: Extracao): Form {
     pavimentos: e.pavimentos.length ? e.pavimentos.map((p) => ({ nome: p.nome, area: txt(p.area) })) : [{ nome: "Térreo", area: "" }],
     lajes: e.lajes, lajeCobertura: e.laje_cobertura, complexidade: e.complexidade,
     distanciaKm: e.distancia_km_sp == null ? "" : String(Math.round(e.distancia_km_sp)),
+    logModo: e.distancia_km_sp != null && e.distancia_km_sp > 150 ? "a_parte" : "nenhuma",
     diagnostico: e.diagnostico.join("\n\n"),
     naoIncluso: e.escopo_nao_incluso_extra.join("\n"),
     pontos: e.pontos_a_confirmar,
@@ -73,7 +74,6 @@ export const somaAreas = (f: Form) => f.pavimentos.reduce((s, p) => s + (num(p.a
 
 export function formParaCfg(f: Form) {
   const km = num(f.distanciaKm);
-  const longe = km > 150;
   const linhas = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
   const pct = (s: string, padrao: number) => (isFinite(num(s)) ? num(s) / 100 : padrao);
   const area = num(f.areaCobrada);
@@ -94,8 +94,8 @@ export function formParaCfg(f: Form) {
     impostos_pct: pct(f.impostosPct, 0.2),
     logistica: {
       distancia_km: isFinite(km) ? km : 0,
-      modo: longe ? f.logModo : "nenhuma",
-      ...(longe && f.logModo !== "nenhuma" && isFinite(num(f.logValor)) ? { valor: num(f.logValor) } : {}),
+      modo: f.logModo,
+      ...(f.logModo !== "nenhuma" && isFinite(num(f.logValor)) ? { valor: num(f.logValor) } : {}),
     },
     pagamento: {
       entrada_pct: pct(f.entradaPct, 0.2),
